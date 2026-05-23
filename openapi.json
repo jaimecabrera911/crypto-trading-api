@@ -1,0 +1,1798 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Crypto Trading API",
+    "description": "## Overview\nUnified REST & WebSocket API for multi-exchange cryptocurrency trading.\n\nThis API provides a single interface to interact with multiple cryptocurrency exchanges (Binance, Bybit, OKX, Kraken) through the CCXT library. It supports spot and futures trading, real-time market data, account management, and live order book/ticker streaming via WebSocket.\n\n## Supported Exchanges\n- **Binance** — Spot & Futures (Testnet supported)\n- **Bybit** — Spot & Derivatives (Testnet supported)\n- **OKX** — Spot & Swap (Testnet supported)\n- **Kraken** — Spot (Testnet supported)\n\n## Authentication\nAPI credentials are configured via environment variables (`.env` file). The active exchange can be switched at runtime using the `/api/v1/exchange/switch` endpoint.\n\n## Rate Limiting\nThe API enforces a configurable rate limit (default: 10 requests/second). Exceeding it returns HTTP `429`.\n\n## Error Handling\nAll errors follow a consistent schema:\n```json\n{\n  \"error\": true,\n  \"error_code\": \"ERROR_CODE_STRING\",\n  \"detail\": \"Human-readable error message\"\n}\n```\n\n## WebSocket Streams\nReal-time data streams are available at `/tickers`, `/orderbook`, and `/user` WebSocket endpoints (no `/api/v1` prefix).",
+    "version": "1.0.0",
+    "contact": {
+      "name": "Crypto Trading API Support",
+      "email": "support@crypto-trading-api.local"
+    },
+    "license": {
+      "name": "MIT"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8000",
+      "description": "Local development server"
+    },
+    {
+      "url": "http://0.0.0.0:8000",
+      "description": "Docker container (default bind)"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Health",
+      "description": "Service health and liveness checks"
+    },
+    {
+      "name": "Exchange",
+      "description": "Manage the active exchange connection — check status and hot-swap between supported exchanges at runtime"
+    },
+    {
+      "name": "Market",
+      "description": "Public market data: real-time ticker prices, order book depth, and historical OHLCV candlestick data"
+    },
+    {
+      "name": "Account",
+      "description": "Private account operations: wallet balances, open futures positions, and leverage configuration"
+    },
+    {
+      "name": "Orders",
+      "description": "Order lifecycle management: place, cancel individual, or cancel all open orders"
+    },
+    {
+      "name": "WebSocket",
+      "description": "Real-time streaming endpoints via WebSocket protocol for live market and user data"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Health Check",
+        "description": "Returns the operational status of the API service. Use this endpoint for liveness probes in container orchestration systems (Kubernetes, Docker Swarm, etc.).",
+        "operationId": "health_check",
+        "tags": ["Health"],
+        "responses": {
+          "200": {
+            "description": "Service is healthy and running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                },
+                "example": {
+                  "status": "healthy",
+                  "service": "crypto-trading-api",
+                  "version": "1.0.0"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/exchange/status": {
+      "get": {
+        "summary": "Get Exchange Status",
+        "description": "Returns the current connection status of the active exchange, including the exchange name, whether testnet mode is active, and the server timestamp. Useful for verifying that API credentials are valid and the exchange is reachable.",
+        "operationId": "get_exchange_status",
+        "tags": ["Exchange"],
+        "responses": {
+          "200": {
+            "description": "Exchange connection is active and healthy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                },
+                "example": {
+                  "status": "ok",
+                  "exchange": "binance",
+                  "testnet": true,
+                  "timestamp": 1716422400000
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Could not connect to the exchange",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": true,
+                  "error_code": "EXCHANGE_CONNECTION_ERROR",
+                  "detail": "Could not connect to exchange"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Exchange authentication failed — check your API keys",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": true,
+                  "error_code": "EXCHANGE_AUTH_ERROR",
+                  "detail": "Authentication failed with the exchange"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/exchange/switch": {
+      "post": {
+        "summary": "Switch Active Exchange",
+        "description": "Hot-swap the active exchange at runtime without restarting the server. The new exchange must be pre-configured with valid credentials in the `.env` file. Supported exchanges: `binance`, `bybit`, `okx`, `kraken`.",
+        "operationId": "switch_exchange",
+        "tags": ["Exchange"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchExchangeRequest"
+              },
+              "examples": {
+                "switch_to_bybit": {
+                  "summary": "Switch to Bybit",
+                  "value": { "exchange": "bybit" }
+                },
+                "switch_to_okx": {
+                  "summary": "Switch to OKX",
+                  "value": { "exchange": "okx" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Exchange switched successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SwitchExchangeResponse"
+                },
+                "example": {
+                  "active_exchange": "bybit",
+                  "testnet": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The specified exchange is not supported",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": true,
+                  "error_code": "EXCHANGE_NOT_SUPPORTED",
+                  "detail": "Exchange not supported"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error — exchange name format is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/market/ticker": {
+      "get": {
+        "summary": "Get Ticker",
+        "description": "Fetches the latest market ticker for a given trading pair. Returns real-time price data including best bid/ask, last price, 24h high/low, trading volume, and 24h percentage change.",
+        "operationId": "get_ticker",
+        "tags": ["Market"],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": true,
+            "description": "Trading pair symbol in `BASE/QUOTE` format. Both parts must be uppercase letters.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]+/[A-Z]+$",
+              "examples": ["BTC/USDT", "ETH/USDT", "SOL/USDC"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ticker data retrieved successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TickerResponse"
+                },
+                "example": {
+                  "symbol": "BTC/USDT",
+                  "bid": 68100.50,
+                  "ask": 68102.30,
+                  "spread": 1.80,
+                  "last": 68101.00,
+                  "high": 69500.00,
+                  "low": 67200.00,
+                  "baseVolume": 12543.87,
+                  "quoteVolume": 856293100.50,
+                  "percentage": 1.42,
+                  "timestamp": 1716422400000,
+                  "datetime": "2026-05-23T02:00:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid symbol format",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" }
+              }
+            }
+          },
+          "502": {
+            "description": "Exchange connection error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/market/orderbook": {
+      "get": {
+        "summary": "Get Order Book",
+        "description": "Fetches the current order book (Level 2 market depth) for a given symbol. Returns up to `limit` price levels on both sides (bids and asks). Each level is a `[price, quantity]` pair.",
+        "operationId": "get_orderbook",
+        "tags": ["Market"],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": true,
+            "description": "Trading pair symbol in `BASE/QUOTE` format.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]+/[A-Z]+$",
+              "examples": ["BTC/USDT", "ETH/BTC"]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Number of price levels to return on each side of the book. Min: 1, Max: 100. Default: 20.",
+            "schema": {
+              "type": "integer",
+              "default": 20,
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Order book retrieved successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderBookResponse"
+                },
+                "example": {
+                  "symbol": "BTC/USDT",
+                  "bids": [
+                    [68100.00, 0.542],
+                    [68099.50, 1.230],
+                    [68098.00, 2.100]
+                  ],
+                  "asks": [
+                    [68102.00, 0.321],
+                    [68103.00, 0.875],
+                    [68104.50, 1.500]
+                  ],
+                  "timestamp": 1716422400000,
+                  "datetime": "2026-05-23T02:00:00.000Z",
+                  "nonce": 987654321
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" }
+              }
+            }
+          },
+          "502": {
+            "description": "Exchange connection error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/market/candles": {
+      "get": {
+        "summary": "Get OHLCV Candles",
+        "description": "Fetches historical OHLCV (Open, High, Low, Close, Volume) candlestick data for a given symbol and timeframe. Candles are sorted in ascending chronological order (oldest first). Useful for technical analysis and charting.",
+        "operationId": "get_candles",
+        "tags": ["Market"],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": true,
+            "description": "Trading pair symbol in `BASE/QUOTE` format.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]+/[A-Z]+$",
+              "examples": ["BTC/USDT", "ETH/USDT"]
+            }
+          },
+          {
+            "name": "timeframe",
+            "in": "query",
+            "required": false,
+            "description": "Candlestick interval. Supported values: `1m`, `5m`, `15m`, `30m`, `1h`, `4h`, `1d`, `1w`.",
+            "schema": {
+              "type": "string",
+              "default": "1h",
+              "enum": ["1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w"]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Number of candles to return. Min: 1, Max: 1000. Default: 100.",
+            "schema": {
+              "type": "integer",
+              "default": 100,
+              "minimum": 1,
+              "maximum": 1000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Candles retrieved successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CandleResponse"
+                  }
+                },
+                "example": [
+                  {
+                    "timestamp": 1716418800000,
+                    "datetime": "2026-05-23T01:00:00.000Z",
+                    "open": 67800.00,
+                    "high": 68200.00,
+                    "low": 67650.00,
+                    "close": 68100.00,
+                    "volume": 1245.32
+                  },
+                  {
+                    "timestamp": 1716422400000,
+                    "datetime": "2026-05-23T02:00:00.000Z",
+                    "open": 68100.00,
+                    "high": 68350.00,
+                    "low": 67990.00,
+                    "close": 68200.00,
+                    "volume": 987.65
+                  }
+                ]
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" }
+              }
+            }
+          },
+          "502": {
+            "description": "Exchange connection error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/balance": {
+      "get": {
+        "summary": "Get Account Balance",
+        "description": "Retrieves the wallet balance for the currently active exchange account. Supports both `spot` and `future` (perpetual/derivatives) account types. Returns total, free, and used balances broken down by asset.",
+        "operationId": "get_balance",
+        "tags": ["Account"],
+        "parameters": [
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "description": "Account type to query. `spot` for spot wallet, `future` for futures/derivatives wallet.",
+            "schema": {
+              "type": "string",
+              "default": "spot",
+              "enum": ["spot", "future"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Balance retrieved successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BalanceResponse"
+                },
+                "example": {
+                  "exchange": "binance",
+                  "account_type": "spot",
+                  "total": { "USDT": 10000.00, "BTC": 0.15, "ETH": 2.50 },
+                  "free": { "USDT": 8500.00, "BTC": 0.10, "ETH": 2.50 },
+                  "used": { "USDT": 1500.00, "BTC": 0.05, "ETH": 0.00 },
+                  "timestamp": 1716422400000,
+                  "datetime": "2026-05-23T02:00:00.000Z"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Exchange authentication failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+                "example": {
+                  "error": true,
+                  "error_code": "RATE_LIMIT_EXCEEDED",
+                  "detail": "Rate limit exceeded. Please retry later."
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Exchange connection error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/positions": {
+      "get": {
+        "summary": "Get Open Positions",
+        "description": "Retrieves all currently open futures/perpetual positions for the active exchange account. Returns detailed margin, PnL, and liquidation information for each position. Only applicable to futures accounts.",
+        "operationId": "get_positions",
+        "tags": ["Account"],
+        "responses": {
+          "200": {
+            "description": "Open positions retrieved successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PositionResponse"
+                  }
+                },
+                "example": [
+                  {
+                    "symbol": "BTC/USDT",
+                    "side": "long",
+                    "contracts": 0.5,
+                    "entryPrice": 67500.00,
+                    "markPrice": 68100.00,
+                    "liquidationPrice": 52000.00,
+                    "margin": 3375.00,
+                    "leverage": 10.0,
+                    "unrealizedPnl": 300.00,
+                    "percentage": 8.89,
+                    "collateral": 3375.00,
+                    "initialMargin": 3375.00,
+                    "maintenanceMargin": 337.50
+                  }
+                ]
+              }
+            }
+          },
+          "401": {
+            "description": "Exchange authentication failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "502": {
+            "description": "Exchange connection error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/leverage": {
+      "post": {
+        "summary": "Set Leverage",
+        "description": "Configures the leverage multiplier for a specific futures trading pair. Supports both `cross` and `isolated` margin modes. Changes take effect immediately for subsequent orders on that symbol.",
+        "operationId": "set_leverage",
+        "tags": ["Account"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetLeverageRequest"
+              },
+              "examples": {
+                "set_10x_cross": {
+                  "summary": "Set 10x cross margin on BTC/USDT",
+                  "value": {
+                    "symbol": "BTC/USDT",
+                    "leverage": 10,
+                    "margin_mode": "cross"
+                  }
+                },
+                "set_20x_isolated": {
+                  "summary": "Set 20x isolated margin on ETH/USDT",
+                  "value": {
+                    "symbol": "ETH/USDT",
+                    "leverage": 20,
+                    "margin_mode": "isolated"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Leverage set successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetLeverageResponse"
+                },
+                "example": {
+                  "symbol": "BTC/USDT",
+                  "leverage": 10,
+                  "margin_mode": "cross",
+                  "result": { "retCode": 0, "retMsg": "OK" }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid leverage parameters or symbol not supported for futures",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "Exchange authentication failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orders/": {
+      "post": {
+        "summary": "Place Order",
+        "description": "Creates a new order on the active exchange. Supports market, limit, stop-market, stop-limit, take-profit-market, and take-profit-limit order types. Optionally configure automatic stop-loss and take-profit orders to be placed alongside the main order.\n\n**Order Types:**\n- `market` — Executes immediately at current market price\n- `limit` — Executes at specified `price` or better (requires `price` field)\n- `stopMarket` — Triggers a market order when `price` is reached\n- `stopLimit` — Triggers a limit order when `price` is reached\n- `takeProfitMarket` — Market order triggered at profit target\n- `takeProfitLimit` — Limit order triggered at profit target\n- `stop_loss_limit` — Stop-loss limit order\n\n**Auto SL/TP:**\nPass `stop_loss` and/or `take_profit` objects to automatically place bracket orders. Each accepts `stopPrice` (required) and `limitPrice` (optional for limit-type triggers).",
+        "operationId": "create_order",
+        "tags": ["Orders"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaceOrderRequest"
+              },
+              "examples": {
+                "market_buy": {
+                  "summary": "Buy 0.01 BTC at market",
+                  "value": {
+                    "symbol": "BTC/USDT",
+                    "type": "market",
+                    "side": "buy",
+                    "amount": 0.01
+                  }
+                },
+                "limit_sell": {
+                  "summary": "Sell 0.5 ETH at limit price with SL/TP",
+                  "value": {
+                    "symbol": "ETH/USDT",
+                    "type": "limit",
+                    "side": "sell",
+                    "amount": 0.5,
+                    "price": 3800.00,
+                    "stop_loss": { "stopPrice": 3600.00 },
+                    "take_profit": { "stopPrice": 4000.00 }
+                  }
+                },
+                "stop_market_short": {
+                  "summary": "Stop-market short on BTC/USDT",
+                  "value": {
+                    "symbol": "BTC/USDT",
+                    "type": "stopMarket",
+                    "side": "sell",
+                    "amount": 0.01,
+                    "price": 65000.00
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Order(s) placed successfully. Returns all orders created (main + SL/TP if configured).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceOrderResponse"
+                },
+                "example": {
+                  "orders": [
+                    {
+                      "id": "12345678",
+                      "clientOrderId": "x-abc123",
+                      "symbol": "BTC/USDT",
+                      "type": "market",
+                      "side": "buy",
+                      "status": "filled",
+                      "price": null,
+                      "average": 68101.50,
+                      "amount": 0.01,
+                      "filled": 0.01,
+                      "remaining": 0.0,
+                      "cost": 681.015,
+                      "fee": { "cost": 0.000010, "currency": "BTC" },
+                      "fees": [{ "cost": 0.000010, "currency": "BTC" }],
+                      "timestamp": 1716422400000,
+                      "datetime": "2026-05-23T02:00:00.000Z"
+                    }
+                  ],
+                  "exchange": "binance"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid order parameters or insufficient funds",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" },
+                "examples": {
+                  "insufficient_funds": {
+                    "summary": "Insufficient funds",
+                    "value": {
+                      "error": true,
+                      "error_code": "INSUFFICIENT_FUNDS",
+                      "detail": "Insufficient funds for this order"
+                    }
+                  },
+                  "invalid_order": {
+                    "summary": "Invalid order",
+                    "value": {
+                      "error": true,
+                      "error_code": "INVALID_ORDER",
+                      "detail": "Invalid order parameters"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Exchange authentication failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orders/cancel-all": {
+      "delete": {
+        "summary": "Cancel All Orders",
+        "description": "Cancels all open orders on the active exchange. Optionally filter by symbol to only cancel orders for a specific trading pair. If no symbol is provided, all open orders across all pairs are cancelled.",
+        "operationId": "cancel_all_orders",
+        "tags": ["Orders"],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": false,
+            "description": "Optional trading pair symbol filter in `BASE/QUOTE` format. If omitted, cancels all orders for all symbols.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]+/[A-Z]+$",
+              "examples": ["BTC/USDT", "ETH/USDT"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "All matching orders cancelled successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelAllOrdersResponse"
+                },
+                "examples": {
+                  "cancel_all": {
+                    "summary": "Cancelled all orders",
+                    "value": {
+                      "status": "cancelled",
+                      "exchange": "binance",
+                      "symbol": null,
+                      "result": []
+                    }
+                  },
+                  "cancel_by_symbol": {
+                    "summary": "Cancelled orders for BTC/USDT",
+                    "value": {
+                      "status": "cancelled",
+                      "exchange": "binance",
+                      "symbol": "BTC/USDT",
+                      "result": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Exchange authentication failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "502": {
+            "description": "Exchange connection error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orders/{order_id}": {
+      "delete": {
+        "summary": "Cancel Order",
+        "description": "Cancels a specific open order by its exchange-assigned order ID. The `symbol` query parameter is required by most exchanges to efficiently locate the order.",
+        "operationId": "cancel_order",
+        "tags": ["Orders"],
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "required": true,
+            "description": "The unique order ID assigned by the exchange at creation time.",
+            "schema": {
+              "type": "string",
+              "examples": ["12345678", "order-abc-xyz-001"]
+            }
+          },
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": true,
+            "description": "Trading pair symbol in `BASE/QUOTE` format. Required to locate the order on the exchange.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]+/[A-Z]+$",
+              "examples": ["BTC/USDT", "ETH/USDT"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Order cancelled successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelOrderResponse"
+                },
+                "example": {
+                  "orderId": "12345678",
+                  "symbol": "BTC/USDT",
+                  "status": "cancelled",
+                  "result": {
+                    "id": "12345678",
+                    "symbol": "BTC/USDT",
+                    "type": "limit",
+                    "side": "buy",
+                    "status": "cancelled",
+                    "price": 65000.00,
+                    "amount": 0.01,
+                    "filled": 0.0,
+                    "remaining": 0.01
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Order not found or already filled/cancelled",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "Exchange authentication failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ValidationErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tickers": {
+      "get": {
+        "summary": "WebSocket: Ticker Stream",
+        "description": "**WebSocket endpoint.** Connect using `ws://` or `wss://` protocol.\n\nStreams real-time ticker updates for one or all symbols. Once connected, the server pushes ticker snapshots continuously as prices update.\n\n**Connection URL examples:**\n- All tickers: `ws://localhost:8000/tickers`\n- Filtered: `ws://localhost:8000/tickers?symbol=BTC/USDT`\n\n**Message format (server → client):**\n```json\n{\n  \"symbol\": \"BTC/USDT\",\n  \"bid\": 68100.50,\n  \"ask\": 68102.30,\n  \"last\": 68101.00,\n  \"timestamp\": 1716422400000\n}\n```",
+        "operationId": "ws_ticker_stream",
+        "tags": ["WebSocket"],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": false,
+            "description": "Filter updates to a single trading pair (e.g. `BTC/USDT`). Omit to receive updates for all available symbols.",
+            "schema": {
+              "type": "string",
+              "examples": ["BTC/USDT", "ETH/USDT"]
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switching Protocols — WebSocket connection established"
+          },
+          "400": {
+            "description": "Bad request — invalid query parameters"
+          }
+        }
+      }
+    },
+    "/orderbook": {
+      "get": {
+        "summary": "WebSocket: Order Book Stream",
+        "description": "**WebSocket endpoint.** Connect using `ws://` or `wss://` protocol.\n\nStreams real-time order book snapshots for a given symbol. The server pushes full order book snapshots at a regular interval.\n\n**Connection URL example:**\n- `ws://localhost:8000/orderbook?symbol=BTC/USDT&limit=20`\n\n**Message format (server → client):**\n```json\n{\n  \"symbol\": \"BTC/USDT\",\n  \"bids\": [[68100.00, 0.542], [68099.50, 1.23]],\n  \"asks\": [[68102.00, 0.321], [68103.00, 0.875]],\n  \"timestamp\": 1716422400000\n}\n```",
+        "operationId": "ws_orderbook_stream",
+        "tags": ["WebSocket"],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "required": true,
+            "description": "Trading pair symbol in `BASE/QUOTE` format (e.g. `BTC/USDT`).",
+            "schema": {
+              "type": "string",
+              "examples": ["BTC/USDT", "ETH/USDT"]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Number of price levels to stream on each side. Min: 1, Max: 100. Default: 20.",
+            "schema": {
+              "type": "integer",
+              "default": 20,
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switching Protocols — WebSocket connection established"
+          },
+          "400": {
+            "description": "Bad request — symbol is required"
+          }
+        }
+      }
+    },
+    "/user": {
+      "get": {
+        "summary": "WebSocket: User Data Stream",
+        "description": "**WebSocket endpoint.** Connect using `ws://` or `wss://` protocol.\n\nStreams private user account events in real-time, including order updates, trade executions, and balance changes. Requires valid exchange API credentials configured on the server.\n\n**Connection URL:**\n- `ws://localhost:8000/user`\n\n**Message types (server → client):**\n```json\n{ \"type\": \"order\", \"data\": { ... } }\n{ \"type\": \"balance\", \"data\": { ... } }\n{ \"type\": \"position\", \"data\": { ... } }\n```",
+        "operationId": "ws_user_data_stream",
+        "tags": ["WebSocket"],
+        "responses": {
+          "101": {
+            "description": "Switching Protocols — WebSocket connection established"
+          },
+          "401": {
+            "description": "Unauthorized — exchange credentials not configured"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "HealthResponse": {
+        "type": "object",
+        "description": "API health check response",
+        "required": ["status", "service", "version"],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Operational status of the service",
+            "example": "healthy",
+            "enum": ["healthy"]
+          },
+          "service": {
+            "type": "string",
+            "description": "Name of the service",
+            "example": "crypto-trading-api"
+          },
+          "version": {
+            "type": "string",
+            "description": "API version string",
+            "example": "1.0.0"
+          }
+        }
+      },
+      "StatusResponse": {
+        "type": "object",
+        "description": "Current exchange connection status",
+        "required": ["status", "exchange", "testnet", "timestamp"],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Connection status. `ok` means the exchange is reachable and credentials are valid.",
+            "example": "ok"
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Name of the currently active exchange",
+            "example": "binance"
+          },
+          "testnet": {
+            "type": "boolean",
+            "description": "Whether the exchange is operating in testnet (sandbox) mode",
+            "example": true
+          },
+          "timestamp": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix timestamp in milliseconds from the exchange server",
+            "example": 1716422400000
+          }
+        }
+      },
+      "SwitchExchangeRequest": {
+        "type": "object",
+        "description": "Request to switch the active exchange",
+        "required": ["exchange"],
+        "properties": {
+          "exchange": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 20,
+            "pattern": "^[a-z]+$",
+            "description": "Lowercase exchange identifier. Must be pre-configured with API credentials in `.env`.",
+            "enum": ["binance", "bybit", "okx", "kraken"],
+            "example": "bybit"
+          }
+        }
+      },
+      "SwitchExchangeResponse": {
+        "type": "object",
+        "description": "Result of switching the active exchange",
+        "required": ["active_exchange", "testnet"],
+        "properties": {
+          "active_exchange": {
+            "type": "string",
+            "description": "The newly active exchange name",
+            "example": "bybit"
+          },
+          "testnet": {
+            "type": "boolean",
+            "description": "Whether the new exchange is in testnet mode",
+            "example": true
+          }
+        }
+      },
+      "TickerResponse": {
+        "type": "object",
+        "description": "Real-time ticker data for a trading pair",
+        "required": ["symbol"],
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Trading pair symbol",
+            "example": "BTC/USDT"
+          },
+          "bid": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Best bid price (highest price a buyer is willing to pay)",
+            "example": 68100.50
+          },
+          "ask": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Best ask price (lowest price a seller is willing to accept)",
+            "example": 68102.30
+          },
+          "spread": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Bid-ask spread (ask - bid)",
+            "example": 1.80
+          },
+          "last": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Last traded price",
+            "example": 68101.00
+          },
+          "high": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "24-hour high price",
+            "example": 69500.00
+          },
+          "low": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "24-hour low price",
+            "example": 67200.00
+          },
+          "baseVolume": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "24-hour trading volume in base currency (e.g. BTC)",
+            "example": 12543.87
+          },
+          "quoteVolume": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "24-hour trading volume in quote currency (e.g. USDT)",
+            "example": 856293100.50
+          },
+          "percentage": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "24-hour percentage price change",
+            "example": 1.42
+          },
+          "timestamp": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "description": "Ticker snapshot timestamp in Unix milliseconds",
+            "example": 1716422400000
+          },
+          "datetime": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Ticker snapshot timestamp in ISO 8601 format",
+            "example": "2026-05-23T02:00:00.000Z"
+          }
+        }
+      },
+      "OrderBookResponse": {
+        "type": "object",
+        "description": "Level 2 order book snapshot",
+        "required": ["symbol", "bids", "asks"],
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Trading pair symbol",
+            "example": "BTC/USDT"
+          },
+          "bids": {
+            "type": "array",
+            "description": "List of bid levels, each as `[price, quantity]`. Sorted descending by price (best bid first).",
+            "items": {
+              "type": "array",
+              "items": { "type": "number", "format": "double" },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "example": [[68100.00, 0.542], [68099.50, 1.230]]
+          },
+          "asks": {
+            "type": "array",
+            "description": "List of ask levels, each as `[price, quantity]`. Sorted ascending by price (best ask first).",
+            "items": {
+              "type": "array",
+              "items": { "type": "number", "format": "double" },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "example": [[68102.00, 0.321], [68103.00, 0.875]]
+          },
+          "timestamp": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "description": "Order book snapshot timestamp in Unix milliseconds",
+            "example": 1716422400000
+          },
+          "datetime": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Order book snapshot timestamp in ISO 8601 format",
+            "example": "2026-05-23T02:00:00.000Z"
+          },
+          "nonce": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "description": "Exchange-specific sequence number for the order book snapshot",
+            "example": 987654321
+          }
+        }
+      },
+      "CandleResponse": {
+        "type": "object",
+        "description": "OHLCV candlestick data for a single time interval",
+        "required": ["timestamp", "datetime", "open", "high", "low", "close", "volume"],
+        "properties": {
+          "timestamp": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Candle open time in Unix milliseconds",
+            "example": 1716418800000
+          },
+          "datetime": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Candle open time in ISO 8601 format",
+            "example": "2026-05-23T01:00:00.000Z"
+          },
+          "open": {
+            "type": "number",
+            "format": "double",
+            "description": "Opening price of the candle",
+            "example": 67800.00
+          },
+          "high": {
+            "type": "number",
+            "format": "double",
+            "description": "Highest price during the candle interval",
+            "example": 68200.00
+          },
+          "low": {
+            "type": "number",
+            "format": "double",
+            "description": "Lowest price during the candle interval",
+            "example": 67650.00
+          },
+          "close": {
+            "type": "number",
+            "format": "double",
+            "description": "Closing price of the candle",
+            "example": 68100.00
+          },
+          "volume": {
+            "type": "number",
+            "format": "double",
+            "description": "Total trading volume during the candle interval (base currency)",
+            "example": 1245.32
+          }
+        }
+      },
+      "BalanceResponse": {
+        "type": "object",
+        "description": "Wallet balance for a specific account type",
+        "required": ["exchange", "account_type", "total", "free", "used"],
+        "properties": {
+          "exchange": {
+            "type": "string",
+            "description": "Exchange name the balance belongs to",
+            "example": "binance"
+          },
+          "account_type": {
+            "type": "string",
+            "description": "Account type: `spot` or `future`",
+            "example": "spot"
+          },
+          "total": {
+            "type": "object",
+            "description": "Total balance per asset (free + used), keyed by asset ticker",
+            "additionalProperties": { "type": "number", "format": "double" },
+            "example": { "USDT": 10000.00, "BTC": 0.15 }
+          },
+          "free": {
+            "type": "object",
+            "description": "Available (free) balance per asset",
+            "additionalProperties": { "type": "number", "format": "double" },
+            "example": { "USDT": 8500.00, "BTC": 0.10 }
+          },
+          "used": {
+            "type": "object",
+            "description": "Balance locked in open orders or margin per asset",
+            "additionalProperties": { "type": "number", "format": "double" },
+            "example": { "USDT": 1500.00, "BTC": 0.05 }
+          },
+          "timestamp": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "description": "Balance snapshot timestamp in Unix milliseconds",
+            "example": 1716422400000
+          },
+          "datetime": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Balance snapshot timestamp in ISO 8601 format",
+            "example": "2026-05-23T02:00:00.000Z"
+          }
+        }
+      },
+      "PositionResponse": {
+        "type": "object",
+        "description": "Open futures/perpetual position details",
+        "properties": {
+          "symbol": {
+            "type": ["string", "null"],
+            "description": "Trading pair symbol of the position",
+            "example": "BTC/USDT"
+          },
+          "side": {
+            "type": ["string", "null"],
+            "description": "Position direction: `long` or `short`",
+            "enum": ["long", "short", null],
+            "example": "long"
+          },
+          "contracts": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Number of contracts (position size in base currency)",
+            "example": 0.5
+          },
+          "entryPrice": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Average entry price of the position",
+            "example": 67500.00
+          },
+          "markPrice": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Current mark price used for PnL and liquidation calculations",
+            "example": 68100.00
+          },
+          "liquidationPrice": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Price at which the position will be automatically liquidated",
+            "example": 52000.00
+          },
+          "margin": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Margin allocated to this position",
+            "example": 3375.00
+          },
+          "leverage": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Leverage multiplier applied to this position",
+            "example": 10.0
+          },
+          "unrealizedPnl": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Unrealized profit or loss at the current mark price",
+            "example": 300.00
+          },
+          "percentage": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "PnL as a percentage of initial margin",
+            "example": 8.89
+          },
+          "collateral": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Collateral (margin) held for the position",
+            "example": 3375.00
+          },
+          "initialMargin": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Initial margin requirement for opening the position",
+            "example": 3375.00
+          },
+          "maintenanceMargin": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Minimum margin required to keep the position open",
+            "example": 337.50
+          }
+        }
+      },
+      "SetLeverageRequest": {
+        "type": "object",
+        "description": "Request to set leverage for a futures symbol",
+        "required": ["symbol", "leverage"],
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "pattern": "^[A-Z]+/[A-Z]+$",
+            "description": "Futures trading pair symbol in `BASE/QUOTE` format",
+            "example": "BTC/USDT"
+          },
+          "leverage": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 125,
+            "description": "Leverage multiplier to apply. Range: 1x–125x (exchange limits may vary).",
+            "example": 10
+          },
+          "margin_mode": {
+            "type": "string",
+            "default": "cross",
+            "enum": ["cross", "isolated"],
+            "description": "`cross` — shared margin from the whole account. `isolated` — margin capped to the position margin.",
+            "example": "cross"
+          }
+        }
+      },
+      "SetLeverageResponse": {
+        "type": "object",
+        "description": "Confirmation of the leverage change",
+        "required": ["symbol", "leverage", "margin_mode", "result"],
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "description": "Symbol the leverage was applied to",
+            "example": "BTC/USDT"
+          },
+          "leverage": {
+            "type": "integer",
+            "description": "New leverage multiplier",
+            "example": 10
+          },
+          "margin_mode": {
+            "type": "string",
+            "description": "New margin mode in effect",
+            "example": "cross"
+          },
+          "result": {
+            "description": "Raw exchange response (varies by exchange)",
+            "example": { "retCode": 0, "retMsg": "OK" }
+          }
+        }
+      },
+      "PlaceOrderRequest": {
+        "type": "object",
+        "description": "Request to place a new order",
+        "required": ["symbol", "side", "amount"],
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "pattern": "^[A-Z]+/[A-Z]+$",
+            "description": "Trading pair symbol in `BASE/QUOTE` format",
+            "example": "BTC/USDT"
+          },
+          "type": {
+            "type": "string",
+            "default": "market",
+            "enum": [
+              "market",
+              "limit",
+              "stopMarket",
+              "stopLimit",
+              "takeProfitMarket",
+              "takeProfitLimit",
+              "stop_loss_limit"
+            ],
+            "description": "Order type. `limit` and `stopLimit` require the `price` field.",
+            "example": "market"
+          },
+          "side": {
+            "type": "string",
+            "enum": ["buy", "sell"],
+            "description": "Order direction",
+            "example": "buy"
+          },
+          "amount": {
+            "type": "number",
+            "format": "double",
+            "exclusiveMinimum": 0,
+            "description": "Quantity to buy or sell in the base currency (e.g. BTC for BTC/USDT)",
+            "example": 0.01
+          },
+          "price": {
+            "type": ["number", "null"],
+            "format": "double",
+            "exclusiveMinimum": 0,
+            "description": "Limit or stop trigger price. Required for `limit`, `stopLimit`, and `takeProfitLimit` orders.",
+            "example": 65000.00
+          },
+          "params": {
+            "type": ["object", "null"],
+            "description": "Extra CCXT-specific parameters passed directly to the exchange. Useful for advanced order options not covered by the standard fields.",
+            "additionalProperties": true,
+            "example": { "timeInForce": "GTC", "postOnly": true }
+          },
+          "stop_loss": {
+            "type": ["object", "null"],
+            "description": "Auto stop-loss bracket configuration. Place alongside the main order automatically.",
+            "properties": {
+              "stopPrice": {
+                "type": "number",
+                "format": "double",
+                "description": "Trigger price for the stop-loss",
+                "example": 63000.00
+              },
+              "limitPrice": {
+                "type": "number",
+                "format": "double",
+                "description": "Optional limit execution price (for stop-limit SL). If omitted, a stop-market is used.",
+                "example": 62900.00
+              }
+            },
+            "required": ["stopPrice"],
+            "example": { "stopPrice": 63000.00 }
+          },
+          "take_profit": {
+            "type": ["object", "null"],
+            "description": "Auto take-profit bracket configuration. Place alongside the main order automatically.",
+            "properties": {
+              "stopPrice": {
+                "type": "number",
+                "format": "double",
+                "description": "Trigger price for the take-profit",
+                "example": 72000.00
+              },
+              "limitPrice": {
+                "type": "number",
+                "format": "double",
+                "description": "Optional limit execution price (for take-profit-limit). If omitted, a take-profit-market is used.",
+                "example": 71900.00
+              }
+            },
+            "required": ["stopPrice"],
+            "example": { "stopPrice": 72000.00 }
+          }
+        }
+      },
+      "OrderResponse": {
+        "type": "object",
+        "description": "Normalized order object returned by the exchange",
+        "properties": {
+          "id": {
+            "type": ["string", "null"],
+            "description": "Exchange-assigned unique order ID",
+            "example": "12345678"
+          },
+          "clientOrderId": {
+            "type": ["string", "null"],
+            "description": "Client-assigned order ID (if provided or generated by exchange)",
+            "example": "x-abc123"
+          },
+          "symbol": {
+            "type": ["string", "null"],
+            "description": "Trading pair symbol",
+            "example": "BTC/USDT"
+          },
+          "type": {
+            "type": ["string", "null"],
+            "description": "Order type as returned by the exchange",
+            "example": "market"
+          },
+          "side": {
+            "type": ["string", "null"],
+            "description": "Order side: `buy` or `sell`",
+            "example": "buy"
+          },
+          "status": {
+            "type": ["string", "null"],
+            "description": "Current order status: `open`, `closed`, `filled`, `cancelled`, `expired`",
+            "example": "filled"
+          },
+          "price": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Order price (null for market orders)",
+            "example": null
+          },
+          "average": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Average fill price",
+            "example": 68101.50
+          },
+          "amount": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Requested order quantity",
+            "example": 0.01
+          },
+          "filled": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Quantity already filled",
+            "example": 0.01
+          },
+          "remaining": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Quantity not yet filled",
+            "example": 0.0
+          },
+          "cost": {
+            "type": ["number", "null"],
+            "format": "double",
+            "description": "Total cost of the fill in quote currency (`filled × average`)",
+            "example": 681.015
+          },
+          "fee": {
+            "type": ["object", "null"],
+            "description": "Primary fee charged for this order",
+            "additionalProperties": true,
+            "example": { "cost": 0.000010, "currency": "BTC" }
+          },
+          "fees": {
+            "type": ["array", "null"],
+            "description": "All fees charged (some exchanges report multiple fee entries)",
+            "items": { "type": "object", "additionalProperties": true },
+            "example": [{ "cost": 0.000010, "currency": "BTC" }]
+          },
+          "timestamp": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "description": "Order creation timestamp in Unix milliseconds",
+            "example": 1716422400000
+          },
+          "datetime": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Order creation timestamp in ISO 8601 format",
+            "example": "2026-05-23T02:00:00.000Z"
+          }
+        }
+      },
+      "PlaceOrderResponse": {
+        "type": "object",
+        "description": "Response after placing an order. Contains all orders created (main order + any auto SL/TP bracket orders).",
+        "required": ["orders", "exchange"],
+        "properties": {
+          "orders": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/OrderResponse" },
+            "description": "List of created orders. Normally 1 item; 2 or 3 if stop_loss / take_profit were configured."
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange on which the orders were placed",
+            "example": "binance"
+          }
+        }
+      },
+      "CancelOrderResponse": {
+        "type": "object",
+        "description": "Response after cancelling a single order",
+        "required": ["orderId", "symbol", "status"],
+        "properties": {
+          "orderId": {
+            "type": "string",
+            "description": "ID of the cancelled order",
+            "example": "12345678"
+          },
+          "symbol": {
+            "type": "string",
+            "description": "Symbol the order belonged to",
+            "example": "BTC/USDT"
+          },
+          "status": {
+            "type": "string",
+            "description": "New order status after cancellation",
+            "example": "cancelled"
+          },
+          "result": {
+            "anyOf": [
+              { "$ref": "#/components/schemas/OrderResponse" },
+              { "type": "null" }
+            ],
+            "description": "Full order object returned by the exchange after cancellation (if available)"
+          }
+        }
+      },
+      "CancelAllOrdersResponse": {
+        "type": "object",
+        "description": "Response after cancelling all orders",
+        "required": ["status", "exchange"],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Operation status",
+            "example": "cancelled"
+          },
+          "exchange": {
+            "type": "string",
+            "description": "Exchange the orders were cancelled on",
+            "example": "binance"
+          },
+          "symbol": {
+            "type": ["string", "null"],
+            "description": "Symbol filter used. `null` means all symbols were targeted.",
+            "example": "BTC/USDT"
+          },
+          "result": {
+            "description": "Raw exchange response for the bulk cancellation (varies by exchange)",
+            "example": []
+          }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "description": "Standardized error response for all API errors",
+        "required": ["error", "error_code", "detail"],
+        "properties": {
+          "error": {
+            "type": "boolean",
+            "description": "Always `true` for error responses",
+            "example": true
+          },
+          "error_code": {
+            "type": "string",
+            "description": "Machine-readable error code",
+            "enum": [
+              "INTERNAL_ERROR",
+              "EXCHANGE_CONNECTION_ERROR",
+              "EXCHANGE_AUTH_ERROR",
+              "RATE_LIMIT_EXCEEDED",
+              "INSUFFICIENT_FUNDS",
+              "INVALID_ORDER",
+              "BAD_REQUEST",
+              "EXCHANGE_NOT_SUPPORTED"
+            ],
+            "example": "EXCHANGE_CONNECTION_ERROR"
+          },
+          "detail": {
+            "type": "string",
+            "description": "Human-readable error message describing what went wrong",
+            "example": "Could not connect to exchange"
+          }
+        }
+      },
+      "ValidationErrorResponse": {
+        "type": "object",
+        "description": "FastAPI / Pydantic validation error (HTTP 422)",
+        "required": ["detail"],
+        "properties": {
+          "detail": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "loc": {
+                  "type": "array",
+                  "items": { "type": "string" },
+                  "description": "Location of the invalid field (e.g. [\"body\", \"symbol\"])",
+                  "example": ["query", "symbol"]
+                },
+                "msg": {
+                  "type": "string",
+                  "description": "Human-readable validation message",
+                  "example": "String should match pattern '^[A-Z]+/[A-Z]+$'"
+                },
+                "type": {
+                  "type": "string",
+                  "description": "Pydantic error type code",
+                  "example": "string_pattern_mismatch"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
